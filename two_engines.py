@@ -306,3 +306,33 @@ ax.set_title('The receiver engine map', pad=18)
 ax.text(0, 1.015, 'dot size = share of games started; blue = regular starter (50%+ of games)', transform=ax.transAxes, fontsize=8, color=INK2)
 plt.tight_layout(); plt.savefig(OUT + 'fig6_engine_map.png'); plt.show()
 
+
+# %% [markdown]
+# ## 7. Can a team get A0 without full tracking?
+# A0 needs the start of the curve. We time each tracked dash from the player's first movement to the 10-yard and 40-yard marks, solve the sprint model exactly from those two times, and compare with the full-curve A0. We also compare the official 10-yard split with the tracked 10-yard time.
+
+# %%
+from scipy.optimize import brentq
+def two_point(t10, t40):
+    """V0 and tau that make the sprint model pass 10 yd at t10 and 40 yd at t40 (clock started at first movement)."""
+    pos = lambda t, V0, tau: V0 * (t - tau * (1 - np.exp(-t / tau)))
+    V0_of = lambda tau: 40 / (t40 - tau * (1 - np.exp(-t40 / tau)))
+    try:
+        tau = brentq(lambda tau: pos(t10, V0_of(tau), tau) - 10, 0.05, 5)
+        return V0_of(tau) / tau
+    except ValueError:
+        return np.nan
+gates = []
+for (eid, pid), d in f.groupby(['event_id', 'nfl_id']):
+    s = d.s.values; pk = int(np.argmax(s)); low = np.where(s[:pk + 1] < 0.3)[0]; on = int(low[-1]) if len(low) else 0
+    cum = np.r_[0, np.cumsum(np.hypot(np.diff(d.x.values[on:]), np.diff(d.y.values[on:])))]
+    if cum[-1] < 40: continue
+    tx = lambda D: np.interp(D, cum, np.arange(len(cum)) / 10)
+    gates.append((eid, pid, tx(10), tx(40)))
+gates = pd.DataFrame(gates, columns=['event_id', 'nfl_id', 't10', 't40']).merge(dash[['event_id', 'nfl_id', 'A0']], on=['event_id', 'nfl_id'])
+gates['A0_two_times'] = [two_point(a, b) for a, b in zip(gates.t10, gates.t40)]
+print(f"A0 from two timestamps vs full-curve A0: r = {gates[['A0_two_times', 'A0']].corr().iloc[0, 1]:.2f} (n = {len(gates)} dashes)")
+off = X[['ten_yd_split', 'forty']].join(gates.groupby('nfl_id')[['t10', 't40']].min(), how='inner')
+print(f"official 10-yd split vs tracked 10-yd time: r = {off.ten_yd_split.corr(off.t10):.2f}; official 40 vs tracked 40: r = {off.forty.corr(off.t40):.2f} (n = {len(off)} players)")
+X['A0_official'] = [two_point(a, b) for a, b in zip(X.ten_yd_split, X.forty)]
+print(f"A0 solved from the official 10 and 40 vs full-curve A0: r = {X[['A0_official', 'A0']].corr().iloc[0, 1]:.2f}")

@@ -1,10 +1,15 @@
 # Two Engines in One 40: the acceleration the stopwatch can't see
 
+**In three lines, for a front office:**
+- Fit the standard sprint curve to every tracked 40 and you get a second number the stopwatch cannot see: **A0, how hard a player accelerates from a standstill**.
+- After draft slot, weight, the 40 and the 10-yard split, each SD of A0 adds **3.3 points of games started** and **1.6× the odds of becoming a regular starter**, and it improves predictions for an unseen draft class.
+- Two timestamps from first movement (10 and 40 yards) recover it almost exactly (r = 0.97). The official 10-yard split does not (r = 0.26).
+
 ## The question
 
 Every spring, teams pay close attention to a 40-yard dash that lasts four and a half seconds. The stopwatch gives three numbers: the 10-yard split, the 20 and the 40. But a dash is not three numbers. It is a curve, and the Combine tracking in this competition records that curve ten times a second.
 
-Sprint scientists have described that curve with the same simple law for decades: speed rises toward a ceiling and the gap to the ceiling shrinks exponentially,
+Sprint scientists describe that curve with a simple law: speed rises toward a ceiling and the gap shrinks exponentially,
 
 v(t) = V0 · (1 − e^(−t/τ))
 
@@ -12,7 +17,7 @@ Two numbers describe an athlete. **V0** is the speed he is heading for. **τ** (
 
 The 40 time mixes the two engines. A player can reach 4.47 with a violent start and a modest top end, or with a slow start and a big top end. Our question: **does the start engine, A0, tell teams anything about NFL careers that draft slot, size, the 40 and the 10-yard split do not?**
 
-Our answer is yes, modestly but consistently. Among 418 rookies from the 2023–25 classes, one standard deviation more A0 means **+3.3 percentage points of games started** and **1.6 times the odds of becoming a regular starter**, after all of those controls. It improves predictions for a draft class the model has never seen, in all three classes. The 10-yard split, which is supposed to measure acceleration, does not carry this signal.
+Our answer, for 418 rookies from the 2023–25 classes, is yes: modestly, but consistently. The 10-yard split, which is supposed to measure acceleration, does not carry this signal.
 
 ## Data and a warning about `dis`
 
@@ -56,8 +61,6 @@ Undrafted players get pick 300. Draft slot is the strongest control by far: it c
 
 **It predicts a class the model has not seen.** We fit the model on two draft classes and predicted start share for the third. Adding A0 cut the prediction error in every held-out class (by 3.3%, 4.1% and 4.2% for 2023, 2024 and 2025), and improved the ranking of who would become a regular starter in two of the three (AUC 0.908 to 0.919 and 0.873 to 0.884; 2023 fell from 0.895 to 0.885). This is the test a front office cares about: would the number have helped on next year's board?
 
-**A0 beats the split as a stopwatch add-on.** A model with the 10-yard split, the 40 and weight (plus draft slot and class) explains 48.4% of the variance in start share. Adding A0 raises it to 49.3%, and A0 is the only timing variable that is significant.
-
 **The receiver engine map (Figure 5)** puts every rookie receiver on two axes: top speed and A0. Thirteen of the fifteen receivers who became regular starters sit above the receiver median in A0; only seven sit above the median in top speed. Brian Thomas Jr. has the highest A0 of any receiver and near-top speed. Jalen McMillan, Rashee Rice and Ladd McConkey, none of them burners by top speed, all cluster in the explosive half.
 
 ![Figure 5](figures/fig6_engine_map.png)
@@ -66,13 +69,13 @@ Undrafted players get pick 300. Draft slot is the strongest control by far: it c
 
 A Combine number earns trust if the same quality appears in games. For every player-play in 2023–25 tracking we take the peak acceleration in the first six seconds after the snap, then each player's 90th percentile over plays where the job is to accelerate hard in a straight line: receivers and tight ends on go, post and corner routes; offensive linemen on run plays; defenders on pass plays (at least 30 plays).
 
-Body weight drives both Combine times and in-game acceleration, so **Figure 6** compares, with weight held fixed, how well Combine A0, the 10-yard split and Combine top speed track that in-game peak. For **wide receivers** (partial ρ 0.34 for A0, p = 0.004, against 0.15 for the split and 0.06 for top speed, n = 71) and **offensive linemen** (0.35, p = 0.001, against 0.19 and 0.17, n = 88), A0 is clearly the best of the three. For defensive linemen the stopwatch wins (0.31 for the split, 0.33 for top speed, A0 about zero): a pass rush is won with the first step out of the stance, the part of the start the split captures and A0 does not. For defensive backs nothing from the 40 tracks in-game peak acceleration, likely because their bursts are reactions to the ball. Read together: A0 reflects something real in how receivers and linemen move, and it is a different thing from what the split measures.
+Body weight drives both Combine times and in-game acceleration, so **Figure 6** compares, with weight held fixed, how well Combine A0, the 10-yard split and Combine top speed track that in-game peak. For **wide receivers** (partial ρ 0.34 for A0, p = 0.004, against 0.15 for the split and 0.06 for top speed, n = 71) and **offensive linemen** (0.35, p = 0.001, against 0.19 and 0.17, n = 88), A0 is clearly the best of the three. For defensive linemen the stopwatch wins (0.31 for the split, 0.33 for top speed, A0 about zero): a pass rush is won with the first step out of the stance, the part of the start the split captures and A0 does not. For defensive backs nothing from the 40 tracks it. Read together: A0 reflects something real in how receivers and linemen move, and it is a different thing from what the split measures.
 
 ![Figure 6](figures/fig5_in_game.png)
 
 ## How a team can use it
 
-1. **Record a second number from every 40.** Any 10 Hz tracking of the dash gives A0 with the fit in our notebook (a dozen lines of code). Teams that time Pro Day 40s with lasers or video can get it too.
+1. **Record a second number from every 40, and start the clock at first movement.** Any 10 Hz tracking of the dash gives A0 with the fit in our notebook. Full tracking is not even needed: timed from the player's first movement, the 10-yard and 40-yard marks alone give A0 with r = 0.97 to the full-curve value (645 dashes). The official splits cannot do this: the official 10-yard split correlates only 0.52 with the tracked 10-yard time, and A0 solved from the official 10 and 40 correlates 0.26 with the real thing. The start of the clock is where the information is lost. A Pro Day video at 30 frames per second, timed from first movement, is enough.
 2. **Use it as a tiebreaker in the middle rounds.** Between two receivers with the same 40 and similar grades on day three, take the one with the higher A0.
 3. **Look for burst the stopwatch hides.** Our notebook outputs a table of players whose A0 percentile is far above their 40 percentile. It includes Cedric Tillman (40 in the 24th percentile of receivers, A0 in the 99th, 19 starts as a third-rounder) and Elijah Higgins (sixth round, 18 starts).
 4. **Train the right engine.** Force-velocity profiling exists to individualize sprint training. A rookie with a big V0 and low A0 has a start problem that heavy sled pushes and acceleration work target; the opposite profile needs top-speed work. The same fit, run on practice tracking, shows whether the training moved the right number.
