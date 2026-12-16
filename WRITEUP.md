@@ -90,4 +90,4 @@ Body weight drives both Combine times and in-game acceleration, so **Figure 6** 
 
 ## Reproducibility
 
-Every number and figure comes from the attached public notebook, which reads only the competition files. Code also at github.com/davidvivo-ia/nfl-bdb-2027-two-engines.
+Every number and figure comes from the attached public notebook, which reads only the competition files. Code also at github.com/davidvivo-ia/nfl-bdb-2027-two-engine.
