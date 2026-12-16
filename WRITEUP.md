@@ -58,17 +58,17 @@ Undrafted players get pick 300. Draft slot is the strongest control by far: it c
 
 **A0 beats the split as a stopwatch add-on.** A model with the 10-yard split, the 40 and weight (plus draft slot and class) explains 48.4% of the variance in start share. Adding A0 raises it to 49.3%, and A0 is the only timing variable that is significant.
 
-**The receiver engine map (Figure 6)** puts every rookie receiver on two axes: top speed and A0. Thirteen of the fifteen receivers who became regular starters sit above the receiver median in A0; only seven sit above the median in top speed. Brian Thomas Jr. has the highest A0 of any receiver and near-top speed. Jalen McMillan, Rashee Rice and Ladd McConkey, none of them burners by top speed, all cluster in the explosive half.
+**The receiver engine map (Figure 5)** puts every rookie receiver on two axes: top speed and A0. Thirteen of the fifteen receivers who became regular starters sit above the receiver median in A0; only seven sit above the median in top speed. Brian Thomas Jr. has the highest A0 of any receiver and near-top speed. Jalen McMillan, Rashee Rice and Ladd McConkey, none of them burners by top speed, all cluster in the explosive half.
 
-![Figure 6](figures/fig6_engine_map.png)
+![Figure 5](figures/fig6_engine_map.png)
 
 ## Does it show up on Sundays?
 
 A Combine number earns trust if the same quality appears in games. For every player-play in 2023–25 tracking we take the peak acceleration in the first six seconds after the snap, then each player's 90th percentile over plays where the job is to accelerate hard in a straight line: receivers and tight ends on go, post and corner routes; offensive linemen on run plays; defenders on pass plays (at least 30 plays).
 
-Body weight drives both Combine times and in-game acceleration, so **Figure 5** compares, with weight held fixed, how well Combine A0, the 10-yard split and Combine top speed track that in-game peak. For **wide receivers** (partial ρ 0.34 for A0, p = 0.004, against 0.15 for the split and 0.06 for top speed, n = 71) and **offensive linemen** (0.35, p = 0.001, against 0.19 and 0.17, n = 88), A0 is clearly the best of the three. For defensive linemen the stopwatch wins (0.31 for the split, 0.33 for top speed, A0 about zero): a pass rush is won with the first step out of the stance, the part of the start the split captures and A0 does not. For defensive backs nothing from the 40 tracks in-game peak acceleration, likely because their bursts are reactions to the ball. Read together: A0 reflects something real in how receivers and linemen move, and it is a different thing from what the split measures.
+Body weight drives both Combine times and in-game acceleration, so **Figure 6** compares, with weight held fixed, how well Combine A0, the 10-yard split and Combine top speed track that in-game peak. For **wide receivers** (partial ρ 0.34 for A0, p = 0.004, against 0.15 for the split and 0.06 for top speed, n = 71) and **offensive linemen** (0.35, p = 0.001, against 0.19 and 0.17, n = 88), A0 is clearly the best of the three. For defensive linemen the stopwatch wins (0.31 for the split, 0.33 for top speed, A0 about zero): a pass rush is won with the first step out of the stance, the part of the start the split captures and A0 does not. For defensive backs nothing from the 40 tracks in-game peak acceleration, likely because their bursts are reactions to the ball. Read together: A0 reflects something real in how receivers and linemen move, and it is a different thing from what the split measures.
 
-![Figure 5](figures/fig5_in_game.png)
+![Figure 6](figures/fig5_in_game.png)
 
 ## How a team can use it
 
