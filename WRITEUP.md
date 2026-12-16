@@ -16,7 +16,7 @@ A 40 time mixes the two engines. **Does the start engine tell teams anything abo
 
 ## Data and a warning about `dis`
 
-We use `combine_tracking` (6,310 drill attempts, 510 rookies), `combine_results`, `players`, `player_career_successes`, and for the on-field check `game_tracking_2023–2025` with `player_play`. A trap first: in `combine_tracking`, `dis` equals the **square** of the step length (median ratio 1.00 at full speed) and `a` is unsigned. We compute everything from `x`, `y` and `s`.
+We use `combine_tracking` (6,310 drill attempts, 510 rookies), `combine_results`, `players`, `player_career_successes`, and for the on-field check `game_tracking_2023–2025` with `player_play`. Two traps first. In `combine_tracking`, `dis` equals the **square** of the step length (median ratio 1.00 at full speed) and `a` is unsigned, so we compute everything from `x`, `y` and `s`. And the tracking set-up seems to change between Combines: mean A0 is 8.1, 7.9 and 7.2 yd/s² in the 2023, 2024 and 2025 classes, so we always compare players within their class. The 92 players without a usable tracked 40 look like the rest (median pick 174 vs 161, start share 26% vs 25%).
 
 ## Method
 
@@ -38,9 +38,9 @@ For each 40 we find the player's first movement (the last frame below 0.3 yd/s b
 
 **A0 adds information after draft slot.** One SD more A0: **+0.11 SD in share of games started** (95% CI 0.03 to 0.19, p = 0.007) and +0.10 SD in snaps per game (p = 0.009). In football units, +3.3 percentage points of games started (average 25%) and 1.59× the odds of starting half or more of his games (p = 0.008). The 10-yard split (p = 0.36) and top speed (p = 0.55) add nothing. Shuffling A0 within position 1,000 times beats the real coefficient 0.2% of the time.
 
-**In a GM's currency.** Start share falls with the log of the pick, so one SD of A0 is worth being picked at **0.87 times the pick number** (bootstrap 95% CI 0.78 to 0.96): pick 64 plays like pick 56, pick 150 like pick 131.
+**In a GM's currency.** Start share falls with the log of the pick, so one SD of A0 is worth being picked at **0.87 times the pick number** (bootstrap 95% CI 0.78 to 0.96): pick 64 plays like pick 56, pick 150 like pick 131. The draft already prices A0 a little (players are picked about 9% earlier per SD, p = 0.04; top speed earns 20%), but not enough: on top of that price it is still worth another 13%.
 
-**It holds almost everywhere (Figure 3):** positive in every class (2023 +0.08, 2024 +0.12, 2025 +0.09) and in four of five position groups, largest for receivers (+0.20, p = 0.02), near zero for tight ends (n = 34). It lives among drafted players (+0.14, p = 0.005). Other start thresholds and fit windows move it between 0.103 and 0.109.
+**It holds almost everywhere (Figure 3):** positive in every class (2023 +0.08, 2024 +0.12, 2025 +0.09) and in four of five position groups, largest for receivers (+0.20, p = 0.02), near zero for tight ends (n = 34). It lives among drafted players (+0.14, p = 0.005). Other start thresholds and fit windows move it between 0.103 and 0.109; standardising within position and class gives 0.100 (p = 0.008).
 
 ![Figure 3](figures/fig3_effects.png)
 
@@ -56,7 +56,7 @@ For each 40 we find the player's first movement (the last frame below 0.3 yd/s b
 
 ## Where the signal lives: the launch
 
-We split each dash into the **launch** (first movement to 2 yd/s; median 0.4 s) and the **drive** (A0 refitted on frames above 2 yd/s). The launch carries the signal: one SD quicker launch means +0.10 SD start share (p = 0.004), while the drive adds nothing (p = 0.26); together, only the launch survives.
+We split each dash into the **launch** (first movement to 2 yd/s; median 0.4 s) and the **drive** (A0 refitted on frames above 2 yd/s). The launch carries the signal: one SD quicker launch means +0.10 SD start share (p = 0.004), while the drive adds nothing (p = 0.26); together, only the launch survives. The 2 yd/s cut-off is our choice; ending the launch at 1.5, 2.5 or 3 yd/s gives effects of 0.08 to 0.10 SD (p 0.009 to 0.037), and the drive is never significant.
 
 The official clock does not see the launch (**Figure 6**). Timed from first movement, players take a median 0.32 s longer to reach 10 yards than their official split says, and that gap tracks launch time (r = 0.74). The official split itself is uncorrelated with it (r = −0.03). Timed from first movement, McCaffrey's dash takes half a second longer than McMillan's, most of it in a 0.7 s launch (McMillan: 0.4 s) that the stopwatch never recorded.
 

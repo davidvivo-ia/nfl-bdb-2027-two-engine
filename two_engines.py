@@ -157,7 +157,18 @@ for thr, extra, lab in [(0.5, 5, 'start threshold 0.5 yd/s'), (0.3, 10, 'fit to 
     e2 = fit_dashes(f, thr, extra); e2 = e2[e2.r2 > 0.95].groupby('nfl_id').A0.mean().rename('A0b')
     Y = X.join(e2); Y['A0_z'] = Y.groupby('combine_position').A0b.transform(lambda v: (v - v.mean()) / v.std())
     m = smf.ols(FORM.format(y='start_rate_z'), data=Y).fit(cov_type='HC3'); alt.append((lab, round(m.params['A0_z'], 3), round(m.pvalues['A0_z'], 4)))
+# the tracking set-up seems to differ between Combines (mean A0 by class below), so also standardise within position AND class
+print('mean A0 by draft class:', X.groupby('draft_year').A0.mean().round(2).to_dict())
+Y = X.copy()
+for c in ['A0', 'vmax', 'ten_yd_split', 'combine_weight', 'start_rate']:
+    Y[c + '_z'] = Y.groupby(['combine_position', 'draft_year'])[c].transform(lambda v: (v - v.mean()) / v.std())
+m = smf.ols(FORM.format(y='start_rate_z'), data=Y).fit(cov_type='HC3'); alt.append(('z-scores within position x class', round(m.params['A0_z'], 3), round(m.pvalues['A0_z'], 4)))
 print(pd.DataFrame(alt, columns=['alternative fit', 'b', 'p']).to_string(index=False))
+# who is missing: players with no fitted 40 (skipped it or no usable tracking)
+allp = players.join(combine[['combine_position']]).join(career); allp = allp[allp.combine_position.isin(POS)].copy()
+allp['has_40'] = allp.index.isin(X.index); allp['pick'] = allp.draft_overall_pick.fillna(300)
+allp['start_rate'] = allp.career_games_started / allp.career_games_active.clip(lower=1)
+print(allp.groupby('has_40').agg(players=('pick', 'size'), median_pick=('pick', 'median'), share_drafted=('draft_overall_pick', lambda v: v.notna().mean()), start_share=('start_rate', 'mean')).round(3))
 
 # %%
 # Figure 3: coefficient plot
@@ -218,6 +229,9 @@ for _ in range(1000):
 lo, hi = np.percentile(boot, [2.5, 97.5])
 print(f"+1 SD of A0 ~ being picked at {fac:.2f} x the pick number (bootstrap 95% CI {lo:.2f} to {hi:.2f})")
 print('examples:', {p: round(p * fac) for p in [32, 64, 100, 150, 200]})
+# did the draft already price A0? log(pick) on the Combine measures
+mp = smf.ols('lpick ~ A0_z + vmax_z + ten_yd_split_z + combine_weight_z + C(draft_year)', data=X).fit(cov_type='HC3')
+print('draft price per SD (pick multiplier):', {k: f"x{np.exp(mp.params[k]):.2f} (p={mp.pvalues[k]:.3f})" for k in ['A0_z', 'vmax_z', 'ten_yd_split_z', 'combine_weight_z']})
 
 # %%
 # Figure 4: games started by A0 quartile, among players drafted in the same range
@@ -252,6 +266,7 @@ for (eid, pid), d in f.groupby(['event_id', 'nfl_id']):
     cum = np.r_[0, np.cumsum(np.hypot(np.diff(d.x.values[on:]), np.diff(d.y.values[on:])))]
     parts.append((eid, pid, (i2 - on) / 10, V0 / tau, np.interp(10, cum, np.arange(len(cum)) / 10)))
 parts = pd.DataFrame(parts, columns=['event_id', 'nfl_id', 'launch', 'A0_drive', 't10_tracked']).merge(dash[['event_id', 'nfl_id', 'A0', 'attempt']], on=['event_id', 'nfl_id'])
+print(f'median launch time: {parts.launch.median():.2f} s');
 print('per-dash correlations:'); print(parts[['launch', 'A0_drive', 'A0']].corr().round(2))
 parts['rk'] = parts.sort_values('attempt').groupby('nfl_id').cumcount()
 pr_ = parts[parts.rk < 2].pivot(index='nfl_id', columns='rk', values=['launch', 'A0_drive']).dropna()
@@ -261,6 +276,19 @@ for c in ['launch', 'A0_drive']:
     X[c + '_z'] = X.groupby('combine_position')[c].transform(lambda v: (v - v.mean()) / v.std())
 X['clock_gap'] = X.t10_tracked - X.ten_yd_split
 print(f"official clock starts {X.clock_gap.median():.2f} s after first movement (median); r(gap, launch) = {X[['clock_gap', 'launch']].corr().iloc[0, 1]:.2f}; r(official 10-yd split, launch) = {X[['ten_yd_split', 'launch']].corr().iloc[0, 1]:.2f}")
+# the 2 yd/s cut-off is our choice: show the launch effect for other cut-offs too
+lr = []; keep = set(zip(dash.event_id, dash.nfl_id))   # same dashes as the A0 fits
+for hi in [1.5, 2.0, 2.5, 3.0]:
+    L = {}
+    for (eid, pid), d in f.groupby(['event_id', 'nfl_id']):
+        if (eid, pid) not in keep: continue
+        s = d.s.values; pk = int(np.argmax(s)); low = np.where(s[:pk + 1] < 0.3)[0]; on = int(low[-1]) if len(low) else 0
+        L.setdefault(pid, []).append(np.argmax(s[on:] > hi) / 10)
+    Y = X.join(pd.Series({k: np.mean(v) for k, v in L.items()}, name='Lh'))
+    Y['Lh_z'] = Y.groupby('combine_position').Lh.transform(lambda v: (v - v.mean()) / v.std())
+    m = smf.ols('start_rate_z ~ Lh_z + vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)', data=Y).fit(cov_type='HC3')
+    lr.append((hi, round(m.params['Lh_z'], 3), round(m.pvalues['Lh_z'], 4)))
+print(pd.DataFrame(lr, columns=['launch ends at (yd/s)', 'b', 'p']).to_string(index=False))
 for lab, rhs in [('launch only', 'launch_z'), ('drive only', 'A0_drive_z'), ('both', 'launch_z + A0_drive_z')]:
     m = smf.ols(f'start_rate_z ~ {rhs} + vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)', data=X).fit(cov_type='HC3')
     print(f'{lab:12s}', ' | '.join(f'{k}: {m.params[k]:+.3f} (p={m.pvalues[k]:.3f})' for k in ['launch_z', 'A0_drive_z'] if k in m.params))
@@ -351,6 +379,8 @@ print('saved acceleration_capacity_by_player.csv')
 # %%
 # Figure 6: the engine map for wide receivers
 W = X[X.combine_position == 'WR'].copy()
+st = W[W.start_rate >= 0.5]
+print(f'{len(st)} WR regular starters: {(st.A0 > W.A0.median()).sum()} above the WR median in A0, {(st.vmax > W.vmax.median()).sum()} above the median in top speed')
 fig, ax = plt.subplots(figsize=(7.2, 5.0))
 ax.axhline(0, color=GRID, lw=1.2, zorder=0); ax.axvline(0, color=GRID, lw=1.2, zorder=0)
 sc = ax.scatter(W.vmax_z, W.A0_z, s=12 + 140 * W.start_rate, c=np.where(W.start_rate >= 0.5, BLUE, '#b9c3cf'),
