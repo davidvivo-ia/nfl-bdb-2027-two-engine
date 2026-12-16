@@ -1,0 +1,308 @@
+# %% [markdown]
+# # Two Engines in One 40: the acceleration the stopwatch can't see
+# **NFL Big Data Bowl 2027.** Companion notebook. It reproduces every number and figure in the writeup from the raw competition files.
+#
+# A 40-yard time blends two different physical qualities: how hard a player can accelerate from a standstill, and how fast he can eventually run. The 10 Hz Combine tracking lets us separate them by fitting the standard sprint-mechanics curve to every dash. We then ask whether the acceleration part, which the stopwatch splits barely see, tells us anything about NFL careers that draft position, size, top speed and the 10-yard split do not.
+
+# %%
+import os, glob, time, warnings
+import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+import statsmodels.formula.api as smf
+from scipy.optimize import curve_fit
+warnings.filterwarnings('ignore')
+IN = '/kaggle/input/nfl-big-data-bowl-2027/'
+if not os.path.exists(IN + 'players.csv'):
+    hits = glob.glob('/kaggle/input/**/players.csv', recursive=True) or glob.glob(os.environ.get('BDB_DATA', '.') + '/players.csv')
+    IN = hits[0].rsplit('/', 1)[0] + '/'
+OUT = '/kaggle/working/' if os.path.exists('/kaggle/working') else './'
+players = pd.read_csv(IN + 'players.csv').set_index('nfl_id')
+combine = pd.read_csv(IN + 'combine_results.csv').set_index('nfl_id')
+career = pd.read_csv(IN + 'player_career_successes.csv').set_index('nfl_id')
+ct = pd.read_csv(IN + 'combine_tracking.csv')
+print(IN, len(players), 'players,', ct.event_id.nunique(), 'Combine drill attempts')
+
+# one palette for every chart (validated categorical slots 1-3 + neutral greys)
+BLUE, ORANGE, AQUA = '#257de0', '#f47230', '#00b894'
+INK, INK2, GRID = '#191919', '#666666', '#e6e6e6'
+plt.rcParams.update({'figure.dpi': 110, 'savefig.dpi': 160, 'font.size': 10, 'axes.edgecolor': INK2, 'axes.labelcolor': INK,
+                     'xtick.color': INK2, 'ytick.color': INK2, 'axes.grid': True, 'grid.color': GRID, 'grid.linewidth': 0.8,
+                     'axes.spines.top': False, 'axes.spines.right': False, 'axes.titleweight': 'bold', 'axes.titlesize': 11})
+POS = ['WR', 'DB', 'DL', 'OL', 'TE']
+POS_NAME = {'WR': 'Wide receivers', 'DB': 'Defensive backs', 'DL': 'Defensive line', 'OL': 'Offensive line', 'TE': 'Tight ends'}
+
+# %% [markdown]
+# ## 1. A data note before anything else
+# In `combine_tracking.csv` the `dis` column is the **square** of the distance moved since the previous frame, not the distance itself (a 9.5 yd/s sprinter covers 0.95 yd per 0.1 s; `dis` shows 0.90). We never use `dis`; distances come from `x` and `y`. Speed `s` agrees with the positions.
+
+# %%
+f = ct[(ct.entity_type == 'PLAYER') & (ct.drill_type == 'FORTY_YARD_DASH')].sort_values(['event_id', 'time']).copy()
+f['step'] = np.hypot(f.groupby('event_id').x.diff(), f.groupby('event_id').y.diff())
+chk = f[f.s > 9].dropna(subset=['step'])
+print('median dis / step^2 at speed > 9 yd/s:', round((chk.dis / chk.step**2).median(), 3), '| median step*10 / s:', round((chk.step * 10 / chk.s).median(), 3))
+
+# %% [markdown]
+# ## 2. Fitting the sprint curve
+# For each dash we take the speed trace from the last frame below 0.3 yd/s before the peak (the start) to half a second after the peak, and fit
+#
+# $$v(t) = V_0\,(1 - e^{-t/\tau})$$
+#
+# the mono-exponential model used in sprint science (Furusawa, Hill and Parkinson; Samozino and Morin). Its slope at the start, **A0 = V0 / τ**, is the player's maximal acceleration capacity in yd/s². We average A0 over a player's dashes.
+
+# %%
+def model(t, V0, tau):
+    return V0 * (1 - np.exp(-t / tau))
+
+def fit_dashes(f, thr=0.3, extra=5):
+    rows = []
+    for (eid, pid), d in f.groupby(['event_id', 'nfl_id']):
+        s = d.s.values; pk = int(np.argmax(s)); low = np.where(s[:pk + 1] < thr)[0]
+        on = int(low[-1]) if len(low) else 0
+        t = np.arange(len(s) - on) / 10.0; v = s[on:]; end = min(len(v), pk - on + extra)
+        try:
+            (V0, tau), _ = curve_fit(model, t[:end], v[:end], p0=[10, 1.0], maxfev=5000)
+        except Exception:
+            continue
+        pred = model(t[:end], V0, tau)
+        r2 = 1 - ((v[:end] - pred) ** 2).sum() / ((v[:end] - v[:end].mean()) ** 2).sum()
+        rows.append((eid, pid, int(d.attempt.iloc[0]), V0, tau, V0 / tau, s.max(), r2))
+    return pd.DataFrame(rows, columns=['event_id', 'nfl_id', 'attempt', 'V0', 'tau', 'A0', 'vmax', 'r2'])
+
+dash = fit_dashes(f)
+print(len(dash), 'dashes fitted; median R2 =', round(dash.r2.median(), 4), '| share R2 > 0.95:', round((dash.r2 > 0.95).mean(), 3))
+dash = dash[dash.r2 > 0.95]
+dash['rk'] = dash.sort_values('attempt').groupby('nfl_id').cumcount()
+pairs = dash[dash.rk < 2].pivot(index='nfl_id', columns='rk', values=['A0', 'vmax', 'V0']).dropna()
+rel = {k: round(pairs[k].corr().iloc[0, 1], 2) for k in ['A0', 'vmax', 'V0']}
+print('test-retest between a player\'s first two dashes (n=%d):' % len(pairs), rel)
+eng = dash.groupby('nfl_id').agg(A0=('A0', 'mean'), V0=('V0', 'mean'), vmax=('vmax', 'max'), dashes=('A0', 'size'))
+
+# %% [markdown]
+# ## 3. Outcomes and the comparison set
+# Outcome: **share of active games started** (career games started / career games active) and **snaps per active game**. Both measure what NFL coaching staffs decided, which is the outcome teams care most about when they draft. Every model controls for log draft slot (undrafted = pick 300), weight, top speed, the official 10-yard split and draft class, and works **within position group** (all variables are z-scored inside the group).
+
+# %%
+X = eng.join(combine).join(players[['display_name', 'nfl_position', 'draft_overall_pick']]).join(career)
+X = X[X.combine_position.isin(POS)].copy()
+X['start_rate'] = X.career_games_started / X.career_games_active.clip(lower=1)
+X['snap_share'] = (X.career_offensive_snaps + X.career_defensive_snaps) / X.career_games_active.clip(lower=1)
+X['lpick'] = np.log(X.draft_overall_pick.fillna(300))
+X['drafted'] = X.draft_overall_pick.notna()
+for c in ['A0', 'V0', 'vmax', 'combine_weight', 'ten_yd_split', 'forty', 'start_rate', 'snap_share']:
+    X[c + '_z'] = X.groupby('combine_position')[c].transform(lambda v: (v - v.mean()) / v.std())
+print(len(X), 'players with a fitted 40;', X.combine_position.value_counts().to_dict())
+print('within-position correlations:')
+print(X[['A0_z', 'ten_yd_split_z', 'vmax_z', 'forty_z', 'combine_weight_z']].corr().round(2))
+
+# %%
+# Figure 1: same 40 time, different engines
+pair = [('Jalen McMillan', BLUE), ('Luke McCaffrey', ORANGE)]
+fig, ax = plt.subplots(figsize=(7.2, 4.0))
+for name, col in pair:
+    pid = X.index[X.display_name == name][0]
+    d = dash[dash.nfl_id == pid].sort_values('A0').iloc[-1]
+    tr = f[(f.event_id == d.event_id) & (f.nfl_id == pid)]; s = tr.s.values; pk = int(np.argmax(s)); low = np.where(s[:pk + 1] < 0.3)[0]; on = int(low[-1]) if len(low) else 0
+    t = np.arange(len(s) - on) / 10; ax.plot(t, s[on:], 'o', ms=3.5, color=col, alpha=0.55)
+    tt = np.linspace(0, min(t.max(), (pk - on + 5) / 10), 200); ax.plot(tt, model(tt, d.V0, d.tau), color=col, lw=2)
+    r = X.loc[pid]
+    ax.annotate(f"{name}\n40: {r.forty:.2f}s | 10-yd: {r.ten_yd_split:.2f}s\nA0 {r.A0:.1f} yd/s² | pick {int(r.draft_overall_pick)}\n{int(r.career_games_started)} NFL starts",
+                xy=(0.75 if col == BLUE else 1.9, model(0.75 if col == BLUE else 1.9, d.V0, d.tau)), xytext=(0.05 if col == BLUE else 2.4, 9.6 if col == BLUE else 4.2),
+                fontsize=8.5, color=INK, arrowprops=dict(arrowstyle='-', color=col, lw=1))
+ax.set_xlabel('seconds from first movement'); ax.set_ylabel('speed (yd/s)'); ax.set_ylim(0, 12); ax.set_xlim(0, 5)
+ax.set_title('Same 40 time, two different engines')
+plt.tight_layout(); plt.savefig(OUT + 'fig1_two_engines.png'); plt.show()
+
+# %%
+# Figure 2: A0 is nearly invisible to the stopwatch split
+fig, axs = plt.subplots(1, 2, figsize=(8.4, 3.6), sharey=True)
+for ax, (c, lab) in zip(axs, [('ten_yd_split_z', 'official 10-yard split (z, within position)'), ('vmax_z', 'tracked top speed (z, within position)')]):
+    d = X[['A0_z', c]].dropna(); r = d.corr().iloc[0, 1]
+    ax.scatter(d[c], d.A0_z, s=12, color=BLUE, alpha=0.55, edgecolor='white', linewidth=0.4)
+    ax.set_xlabel(lab); ax.set_title(f'r = {r:+.2f}  (n = {len(d)})', fontweight='normal')
+axs[0].set_ylabel('acceleration capacity A0 (z)')
+fig.suptitle('A0 is a separate quality, not a re-labelled split', fontweight='bold', fontsize=11)
+plt.tight_layout(); plt.savefig(OUT + 'fig2_independence.png'); plt.show()
+
+# %% [markdown]
+# ## 4. Does A0 predict who plays?
+
+# %%
+FORM = '{y} ~ A0_z + vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)'
+main = {}
+for y in ['start_rate_z', 'snap_share_z']:
+    m = smf.ols(FORM.format(y=y), data=X).fit(cov_type='HC3'); main[y] = m
+    print(y, 'n=%d' % m.nobs, ' | '.join(f'{k}: {m.params[k]:+.3f} (p={m.pvalues[k]:.3f})' for k in ['A0_z', 'vmax_z', 'ten_yd_split_z', 'combine_weight_z']))
+rng = np.random.default_rng(2027); b0 = main['start_rate_z'].params['A0_z']; perm = []
+for i in range(1000):
+    Xp = X.copy(); Xp['A0_z'] = Xp.groupby('combine_position').A0_z.transform(lambda v: rng.permutation(v.values))
+    perm.append(smf.ols(FORM.format(y='start_rate_z'), data=Xp).fit().params['A0_z'])
+print('permutation p (two-sided, A0 shuffled within position):', np.mean(np.abs(perm) >= abs(b0)))
+
+# %%
+# robustness: subsets and alternative fits
+rows = []
+def coef(d, form, lab):
+    m = smf.ols(form, data=d).fit(cov_type='HC3'); lo, hi = m.conf_int().loc['A0_z']
+    rows.append((lab, m.params['A0_z'], lo, hi, m.pvalues['A0_z'], int(m.nobs)))
+coef(X, FORM.format(y='start_rate_z'), 'All players')
+for p in POS:
+    coef(X[X.combine_position == p], '{y} ~ A0_z + vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)'.format(y='start_rate_z'), POS_NAME[p])
+for yr in [2023, 2024, 2025]:
+    coef(X[X.draft_year == yr], '{y} ~ A0_z + vmax_z + ten_yd_split_z + combine_weight_z + lpick'.format(y='start_rate_z'), f'{yr} draft class')
+coef(X[X.drafted], FORM.format(y='start_rate_z'), 'Drafted only')
+coef(X[~X.drafted], FORM.format(y='start_rate_z').replace(' + lpick', ''), 'Undrafted only')
+R = pd.DataFrame(rows, columns=['subset', 'b', 'lo', 'hi', 'p', 'n']); print(R.round(3).to_string(index=False))
+alt = []
+for thr, extra, lab in [(0.5, 5, 'start threshold 0.5 yd/s'), (0.3, 10, 'fit to peak + 1.0 s'), (0.3, 0, 'fit to peak only')]:
+    e2 = fit_dashes(f, thr, extra); e2 = e2[e2.r2 > 0.95].groupby('nfl_id').A0.mean().rename('A0b')
+    Y = X.join(e2); Y['A0_z'] = Y.groupby('combine_position').A0b.transform(lambda v: (v - v.mean()) / v.std())
+    m = smf.ols(FORM.format(y='start_rate_z'), data=Y).fit(cov_type='HC3'); alt.append((lab, round(m.params['A0_z'], 3), round(m.pvalues['A0_z'], 4)))
+print(pd.DataFrame(alt, columns=['alternative fit', 'b', 'p']).to_string(index=False))
+
+# %%
+# Figure 3: coefficient plot
+fig, ax = plt.subplots(figsize=(7.2, 4.6))
+R2 = R.iloc[::-1].reset_index(drop=True)
+for i, r in R2.iterrows():
+    col = BLUE if r.subset == 'All players' else (INK2 if 'class' in r.subset or 'rafted' in r.subset else AQUA)
+    ax.plot([r.lo, r.hi], [i, i], color=col, lw=2); ax.plot(r.b, i, 'o', color=col, ms=7, markeredgecolor='white')
+    ax.text(1.02, i, f'n={r.n}', transform=ax.get_yaxis_transform(), va='center', fontsize=8, color=INK2)
+ax.axvline(0, color=INK, lw=1); ax.set_yticks(range(len(R2))); ax.set_yticklabels(R2.subset)
+ax.set_xlabel('change in start share (SD) per 1 SD more acceleration capacity\n(controls: draft slot, weight, top speed, 10-yd split, class)')
+ax.set_title('More acceleration capacity, more starts, almost everywhere')
+plt.tight_layout(); plt.savefig(OUT + 'fig3_effects.png'); plt.show()
+
+# %%
+# what the stopwatch-only model sees (for the table in the writeup)
+for lab, form in [('stopwatch only', '{y} ~ ten_yd_split_z + forty_z + combine_weight_z + lpick + C(draft_year)'),
+                  ('stopwatch + A0', '{y} ~ A0_z + ten_yd_split_z + forty_z + combine_weight_z + lpick + C(draft_year)')]:
+    m = smf.ols(form.format(y='start_rate_z'), data=X).fit(cov_type='HC3')
+    print(lab, ' | '.join(f'{k}: {m.params[k]:+.3f} (p={m.pvalues[k]:.3f})' for k in m.params.index if k.endswith('_z')), '| adj R2', round(m.rsquared_adj, 3))
+
+# %%
+# Out of sample: fit on two draft classes, predict the third (leave-one-class-out)
+from sklearn.metrics import roc_auc_score
+X['starter'] = (X.start_rate >= 0.5).astype(int)
+BASE = 'start_rate_z ~ vmax_z + ten_yd_split_z + combine_weight_z + lpick'
+oos = []
+for yr in sorted(X.draft_year.unique()):
+    tr, te = X[X.draft_year != yr], X[X.draft_year == yr]
+    for lab, f in [('without A0', BASE), ('with A0', BASE + ' + A0_z')]:
+        mse = ((te.start_rate_z - smf.ols(f, data=tr).fit().predict(te)) ** 2).mean()
+        auc = roc_auc_score(te.starter, smf.logit(f.replace('start_rate_z', 'starter'), data=tr).fit(disp=0).predict(te))
+        oos.append((yr, lab, mse, auc))
+OOS = pd.DataFrame(oos, columns=['held-out class', 'model', 'MSE', 'AUC (regular starter)'])
+print(OOS.round(3).to_string(index=False))
+w = OOS.pivot(index='held-out class', columns='model', values='MSE')
+print('MSE reduction from adding A0, by held-out class (%):', (100 * (1 - w['with A0'] / w['without A0'])).round(1).to_dict())
+
+# %%
+# The effect in football units
+CTRL = ' ~ A0_z + vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)'
+m = smf.ols('start_rate' + CTRL, data=X).fit(cov_type='HC3')
+print(f"share of games started: {100 * m.params['A0_z']:+.1f} percentage points per SD of A0 (p={m.pvalues['A0_z']:.3f}); mean {100 * X.start_rate.mean():.0f}%")
+lg = smf.logit('starter' + CTRL, data=X).fit(disp=0)
+print(f"odds of becoming a regular starter (>=50% of games): x{np.exp(lg.params['A0_z']):.2f} per SD (p={lg.pvalues['A0_z']:.3f}); base rate {100 * X.starter.mean():.0f}%")
+r1 = rel['A0']
+print('reliability of mean A0 over k dashes (Spearman-Brown):', {k: round(k * r1 / (1 + (k - 1) * r1), 2) for k in [1, 2, 3, 4]})
+
+# %%
+# Figure 4: games started by A0 quartile, among players drafted in the same range
+X['A0_q'] = X.groupby('combine_position').A0.transform(lambda v: pd.qcut(v.rank(method='first'), 4, labels=False) + 1)
+X['round_grp'] = pd.cut(X.draft_overall_pick.fillna(300), [0, 64, 160, 400], labels=['picks 1-64', 'picks 65-160', 'pick 161+ / undrafted'])
+T = X.groupby(['round_grp', 'A0_q']).start_rate.agg(['mean', 'size']).reset_index()
+fig, ax = plt.subplots(figsize=(7.2, 3.8)); w = 0.2
+cols = ['#cfe2f8', '#8dbbef', '#4f97e6', BLUE]
+for q in range(1, 5):
+    d = T[T.A0_q == q]; xs = np.arange(3) + (q - 2.5) * w
+    ax.bar(xs, d['mean'] * 100, width=w - 0.02, color=cols[q - 1], label=f'A0 quartile {q}' + (' (lowest)' if q == 1 else ' (highest)' if q == 4 else ''))
+    for xx, (mn, n) in zip(xs, zip(d['mean'], d['size'])): ax.text(xx, mn * 100 + 1, f'{mn*100:.0f}', ha='center', fontsize=7.5, color=INK2)
+ax.set_xticks(range(3)); ax.set_xticklabels(T.round_grp.cat.categories); ax.set_ylabel('% of active games started')
+ax.legend(frameon=False, fontsize=8, ncol=2); ax.set_title('Outside the top 64 picks, the highest-A0 quartile starts most')
+plt.tight_layout(); plt.savefig(OUT + 'fig4_quartiles.png'); plt.show()
+
+# %% [markdown]
+# ## 5. Does Combine A0 show up on the field?
+# We look for the same quality in the 10 Hz game tracking: the 90th percentile of each player's peak acceleration per play (first 6 s after the snap), on plays where he is asked to accelerate hard in a straight line (receivers and tight ends on go, post and corner routes; offensive linemen on run plays; defenders on pass plays). Body weight drives both Combine times and in-game acceleration (especially on the defensive line, where edge rushers and interior linemen share a group), so we hold weight fixed with a partial rank correlation.
+
+# %%
+pp = pd.read_csv(IN + 'player_play.csv', usecols=['game_id', 'play_id', 'nfl_id', 'route_ran', 'pass_result'])
+peak = []
+for yr in [2023, 2024, 2025]:
+    fn = f'{IN}game_tracking_{yr}.csv'
+    if not os.path.exists(fn):
+        continue
+    g = pd.read_csv(fn, usecols=['game_id', 'play_id', 'nfl_id', 'time', 's', 'event'])
+    g = g.sort_values(['game_id', 'play_id', 'nfl_id', 'time']); key = ['game_id', 'play_id', 'nfl_id']
+    g['fi'] = g.groupby(key).cumcount()
+    snap = g[g.event == 'ball_snap'].groupby(key).fi.min().rename('snap'); g = g.join(snap, on=key)
+    g = g[(g.fi >= g.snap) & (g.fi <= g.snap + 60)]
+    g['ss'] = g.groupby(key).s.transform(lambda v: v.rolling(3, center=True, min_periods=1).mean())
+    g['acc'] = g.groupby(key).ss.diff() * 10
+    peak.append(g.groupby(key).acc.max().rename('amax').reset_index()); del g
+peak = pd.concat(peak).merge(pp, on=['game_id', 'play_id', 'nfl_id'])
+sel = {'WR': peak.route_ran.isin(['GO', 'POST', 'CORNER']), 'TE': peak.route_ran.isin(['GO', 'POST', 'CORNER']),
+       'OL': peak.pass_result.isna(), 'DL': peak.pass_result.notna(), 'DB': peak.pass_result.notna()}
+pos_of = combine.combine_position
+from scipy.stats import rankdata, pearsonr
+def partial_rho(a, b, c):
+    """Spearman correlation of a and b after removing c (weight) from both ranks."""
+    a, b, c = (rankdata(v) for v in (a, b, c))
+    res = lambda y: y - np.polyval(np.polyfit(c, y, 1), c)
+    return pearsonr(res(a), res(b))[0]
+gres = []
+for p, m in sel.items():
+    q = peak[m & peak.nfl_id.map(pos_of).eq(p)].groupby('nfl_id').amax.agg(['size', lambda v: v.quantile(.9)])
+    q.columns = ['plays', 'game_peak']; q = q[q.plays >= 30]
+    d = X[X.combine_position == p].join(q, how='inner').dropna(subset=['ten_yd_split', 'combine_weight'])
+    if len(d) < 15: continue
+    gres.append((p, len(d), partial_rho(d.game_peak, d.A0, d.combine_weight), partial_rho(d.game_peak, d.ten_yd_split, d.combine_weight),
+                 partial_rho(d.game_peak, d.vmax, d.combine_weight)))
+G = pd.DataFrame(gres, columns=['pos', 'n', 'rho_A0', 'rho_10yd_split', 'rho_top_speed']); print(G.round(2).to_string(index=False))
+
+# %%
+# Figure 5: in-game check
+fig, ax = plt.subplots(figsize=(7.0, 3.4)); xs = np.arange(len(G)); w = 0.26
+for k, (c, lab, col) in enumerate([('rho_A0', 'Combine A0', BLUE), ('rho_10yd_split', '10-yard split (sign flipped)', ORANGE), ('rho_top_speed', 'Combine top speed', AQUA)]):
+    vals = -G[c] if c == 'rho_10yd_split' else G[c]
+    ax.bar(xs + (k - 1) * w, vals, width=w - 0.03, color=col, label=lab)
+ax.axhline(0, color=INK, lw=1); ax.set_xticks(xs); ax.set_xticklabels([f'{p}\n(n={n})' for p, n in zip(G.pos, G.n)])
+ax.set_ylabel('partial Spearman ρ with in-game\npeak acceleration (weight held fixed)'); ax.legend(frameon=False, fontsize=8, ncol=3, loc='upper left'); ax.set_ylim(-0.4, 0.6)
+ax.set_title('Where Combine acceleration reappears in games')
+plt.tight_layout(); plt.savefig(OUT + 'fig5_in_game.png'); plt.show()
+
+# %% [markdown]
+# ## 6. A scouting view
+# A0 on a familiar scale: the table converts each player's A0 into a percentile within his position group at his Combine, next to his 40 time. These are the players whose 40 understates (or overstates) their burst.
+
+# %%
+X['A0_pct'] = X.groupby('combine_position').A0.rank(pct=True) * 100
+X['forty_pct'] = 100 - X.groupby('combine_position').forty.rank(pct=True) * 100
+X['gap'] = X.A0_pct - X.forty_pct
+cols = ['display_name', 'combine_position', 'draft_year', 'draft_overall_pick', 'forty', 'ten_yd_split', 'A0', 'A0_pct', 'forty_pct', 'career_games_started']
+print('Burst hidden by the 40 (A0 percentile far above 40 percentile):')
+print(X.sort_values('gap', ascending=False)[cols].head(12).round(2).to_string(index=False))
+X[['display_name', 'combine_position', 'draft_year', 'draft_overall_pick', 'forty', 'ten_yd_split', 'vmax', 'A0', 'V0', 'dashes', 'A0_pct', 'forty_pct',
+   'start_rate', 'snap_share']].round(4).to_csv(OUT + 'acceleration_capacity_by_player.csv')
+print('saved acceleration_capacity_by_player.csv')
+
+# %%
+# Figure 6: the engine map for wide receivers
+W = X[X.combine_position == 'WR'].copy()
+fig, ax = plt.subplots(figsize=(7.2, 5.0))
+ax.axhline(0, color=GRID, lw=1.2, zorder=0); ax.axvline(0, color=GRID, lw=1.2, zorder=0)
+sc = ax.scatter(W.vmax_z, W.A0_z, s=12 + 140 * W.start_rate, c=np.where(W.start_rate >= 0.5, BLUE, '#b9c3cf'),
+                edgecolor='white', linewidth=0.8, zorder=2)
+OFF = {'Brian Thomas': (-8, 6, 'right'), 'Cedric Tillman': (6, 2, 'left'), 'Elijah Higgins': (6, 2, 'left'), 'Rashee Rice': (-7, 4, 'right'),
+       'Jalen McMillan': (7, 4, 'left'), 'Ladd McConkey': (7, -9, 'left'), 'Tre Tucker': (7, 2, 'left'), 'Keon Coleman': (7, -3, 'left'),
+       'Xavier Legette': (7, -3, 'left'), 'Luke McCaffrey': (7, -3, 'left'), 'Isaiah Bond': (-6, 6, 'right'), 'Jordan Addison': (-4, 9, 'right')}
+for pid, r in W[W.display_name.isin(OFF)].iterrows():
+    dx, dy, ha = OFF[r.display_name]
+    ax.annotate(r.display_name, (r.vmax_z, r.A0_z), xytext=(dx, dy), textcoords='offset points', fontsize=7.5, color=INK, ha=ha)
+for (x, y, t) in [(1.9, 2.9, 'fast and explosive'), (-2.6, 2.9, 'explosive, lower ceiling'), (1.9, -2.6, 'top speed, slow build'), (-2.6, -2.6, 'neither')]:
+    ax.text(x, y, t, fontsize=8, color=INK2, ha='left' if x < 0 else 'right', style='italic')
+ax.set_xlabel('top speed in the 40 (z, among WRs)'); ax.set_ylabel('acceleration capacity A0 (z, among WRs)')
+ax.set_title('The receiver engine map', pad=18)
+ax.text(0, 1.015, 'dot size = share of games started; blue = regular starter (50%+ of games)', transform=ax.transAxes, fontsize=8, color=INK2)
+plt.tight_layout(); plt.savefig(OUT + 'fig6_engine_map.png'); plt.show()
+
