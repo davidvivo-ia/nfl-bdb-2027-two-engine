@@ -298,6 +298,65 @@ ax.legend(frameon=False, fontsize=8, ncol=2); ax.set_title('Outside the top 64 p
 plt.tight_layout(); plt.savefig(OUT + 'fig4_quartiles.png'); plt.show()
 
 # %% [markdown]
+# ## 4d. The draft-room test: two players, a few picks apart, who wins the job?
+# The question a front office actually faces on day two and three: two players at the same position, picked close together in the same draft. Which one ends up starting more of his games? For every such pair (picks 65 and later, both drafted, same position and class, picks at most 20 apart; 10 and 32 as checks) we ask how often each tiebreaker picks the player who started a larger share of his games. 50% is a coin flip. The null band comes from shuffling each measure across players within position and class 2,000 times.
+
+# %%
+TB = X[(X.draft_overall_pick >= 65)].copy()
+def pair_index(win):
+    I = []
+    for _, g in TB.groupby(['combine_position', 'draft_year']):
+        ix, pk = g.index.values, g.draft_overall_pick.values
+        I += [(ix[i], ix[j]) for i in range(len(ix)) for j in range(i + 1, len(ix)) if abs(pk[i] - pk[j]) <= win]
+    return I
+pos_tb = {k: TB.index.get_loc(k) for k in TB.index}; sr_tb = TB.start_rate.values
+cells_tb = [TB.index.get_indexer(g.index) for _, g in TB.groupby(['combine_position', 'draft_year'])]
+def win_rate(v, I):
+    v = np.asarray(v, float); ii = np.array([pos_tb[i] for i, _ in I]); jj = np.array([pos_tb[j] for _, j in I])
+    a = v[ii] - v[jj]; b = sr_tb[ii] - sr_tb[jj]; ok = (a != 0) & (b != 0) & ~np.isnan(a)
+    return np.mean(np.sign(a[ok]) == np.sign(b[ok])), ok.sum()
+def shuffled(v):
+    v = np.asarray(v, float).copy()
+    for c in cells_tb: v[c] = v[rng.permutation(c)]
+    return v
+CRIT = [('bigger engine (A0)', 'A0', 1), ('earlier pick (the draft board)', 'draft_overall_pick', -1), ('faster 10-yd split', 'ten_yd_split', -1),
+        ('higher top speed', 'vmax', 1), ('faster official 40', 'forty', -1)]
+rng = np.random.default_rng(2027); tb = []
+for win in [10, 20, 32]:
+    I = pair_index(win)
+    for lab, col, sg in CRIT:
+        obs, n = win_rate(TB[col].values * sg, I); null = []
+        for _ in range(2000):
+            null.append(win_rate(shuffled(TB[col].values * sg), I)[0])
+        null = np.array(null)
+        tb.append((win, lab, n, obs, np.percentile(null, 2.5), np.percentile(null, 97.5), (1 + (null >= obs).sum()) / 2001, (1 + (null <= obs).sum()) / 2001))
+TBR = pd.DataFrame(tb, columns=['window', 'tiebreaker', 'pairs', 'win_rate', 'null_lo', 'null_hi', 'p_better', 'p_worse'])
+print(TBR.round(3).to_string(index=False))
+I20 = pair_index(20); gain = []
+for i, j in I20:
+    if X.A0[i] != X.A0[j]:
+        hi, lo = (i, j) if X.A0[i] > X.A0[j] else (j, i); gain.append(X.career_games_started[hi] - X.career_games_started[lo])
+print(f"picks at most 20 apart: taking the bigger engine meant {np.mean(gain):+.1f} career starts on average ({len(gain)} pairs)")
+
+# %%
+# Figure: the draft-room test
+d20 = TBR[TBR.window == 20].reset_index(drop=True)
+fig, ax = plt.subplots(figsize=(7.6, 3.6)); ys = np.arange(len(d20))[::-1]
+for y, (_, r) in zip(ys, d20.iterrows()):
+    col = BLUE if r.p_better < 0.05 else (ORANGE if r.p_worse < 0.05 else '#9fb4cc')
+    ax.fill_betweenx([y - 0.32, y + 0.32], r.null_lo * 100, r.null_hi * 100, color=GRID, lw=0)
+    ax.barh(y, r.win_rate * 100 - 50, left=50, height=0.5, color=col, zorder=3)
+    ax.text(66.5, y, f'{r.win_rate * 100:.0f}%', va='center', ha='right', fontsize=9.5, color=INK, fontweight='bold')
+    for w_, mk in [(10, 'o'), (32, 'D')]:
+        v = TBR[(TBR.window == w_) & (TBR.tiebreaker == r.tiebreaker)].win_rate.iloc[0] * 100
+        ax.plot(v, y, mk, ms=4.5, color=INK2, markerfacecolor='white', zorder=4)
+ax.axvline(50, color=INK, lw=1, zorder=5); ax.grid(axis='y', visible=False); ax.set_yticks(ys); ax.set_yticklabels(d20.tiebreaker); ax.set_xlim(37, 67)
+ax.set_xlabel('% of pairs where the tiebreaker picks the player who started more\n(same position and class, both drafted at pick 65+, picks at most 20 apart)')
+ax.set_title('Two players, a few picks apart: the bigger engine wins the job, the faster 40 loses it', fontsize=10, pad=16)
+ax.text(0, 1.01, 'grey band: 95% of random shuffles   markers: pairs at most 10 (circle) or 32 (diamond) picks apart', transform=ax.transAxes, fontsize=7.5, color=INK2)
+plt.tight_layout(); plt.savefig(OUT + 'fig_tiebreak.png'); plt.show()
+
+# %% [markdown]
 # ## 4b. Where the signal lives: the launch the clock does not see
 # A0 is the slope of the curve at the start of the clip, so it is shaped by the first few tenths of a second. We split each dash into the **launch** (time from the start of the clip, when the player is already moving at about 0.6 yd/s, to 2 yd/s) and the **drive** (A0 refitted only on frames above 2 yd/s with a free start time), and compare both with the official clock: the gap between the tracked 10-yard time (from the start of the clip) and the official 10-yard split tells us how much of the start the official clock leaves out.
 

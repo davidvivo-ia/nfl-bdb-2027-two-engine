@@ -1,6 +1,6 @@
 # Two Engines in One 40
 
-NFL Big Data Bowl 2027 entry. A 40-yard dash mixes two physical qualities: how hard a player accelerates from a standstill and how fast he eventually runs. Fitting the sprint curve v(t) = V0(1 − e^(−t/τ)) to every 10 Hz Combine dash separates them. The start engine, **A0 = V0/τ**, is nearly independent of the 10-yard split and predicts NFL starts beyond draft slot, size, top speed and the split. Its signal lives in the launch, the first third of a second, which the official clock starts too late to see. A specification curve over 72 reasonable definitions shows it is not one lucky choice (all positive, joint permutation p = 0.004).
+NFL Big Data Bowl 2027 entry. A 40-yard dash mixes two physical qualities: how hard a player accelerates from a standstill and how fast he eventually runs. Fitting the sprint curve v(t) = V0(1 − e^(−t/τ)) to every 10 Hz Combine dash separates them. The start engine, **A0 = V0/τ**, is nearly independent of the 10-yard split and predicts NFL starts beyond draft slot, size, top speed and the split. Its signal lives in the launch, the first third of a second, which the official clock starts too late to see. In a draft-room test, of two same-position players picked a few slots apart the bigger engine started more 56-61% of the time and the faster official 40 only 41%. A specification curve over 72 reasonable definitions shows it is not one lucky choice (all positive, joint permutation p = 0.004).
 
 ![race](figures/fig_race.gif)
 
