@@ -43,7 +43,9 @@ print('median dis / step^2 at speed > 9 yd/s:', round((chk.dis / chk.step**2).me
 
 # %% [markdown]
 # ## 2. Fitting the sprint curve
-# For each dash we take the speed trace from the last frame below 0.3 yd/s before the peak (the start) to half a second after the peak, and fit
+# **A second data note.** Each tracked 40 clip begins with the player already moving: almost no clip has a frame below 0.3 yd/s, and the median first-frame speed is about 0.6 yd/s (printed below). So the curve starts at the first frame of the clip (the rule "last frame below 0.3 yd/s" falls back to it). Section 4c shows that a fit with a free start time, and other definitions of early acceleration, give the same answer.
+#
+# For each dash we take the speed trace from the start of the clip to half a second after the peak, and fit
 #
 # $$v(t) = V_0\,(1 - e^{-t/\tau})$$
 #
@@ -68,6 +70,8 @@ def fit_dashes(f, thr=0.3, extra=5):
         rows.append((eid, pid, int(d.attempt.iloc[0]), V0, tau, V0 / tau, s.max(), r2))
     return pd.DataFrame(rows, columns=['event_id', 'nfl_id', 'attempt', 'V0', 'tau', 'A0', 'vmax', 'r2'])
 
+first = f.groupby(['event_id', 'nfl_id']).s.agg(['first', 'min'])
+print(f"clips with any frame below 0.3 yd/s: {(first['min'] < 0.3).mean():.1%}; median first-frame speed {first['first'].median():.2f} yd/s")
 dash = fit_dashes(f)
 print(len(dash), 'dashes fitted; median R2 =', round(dash.r2.median(), 4), '| share R2 > 0.95:', round((dash.r2 > 0.95).mean(), 3))
 dash = dash[dash.r2 > 0.95]
@@ -75,6 +79,14 @@ dash['rk'] = dash.sort_values('attempt').groupby('nfl_id').cumcount()
 pairs = dash[dash.rk < 2].pivot(index='nfl_id', columns='rk', values=['A0', 'vmax', 'V0']).dropna()
 rel = {k: round(pairs[k].corr().iloc[0, 1], 2) for k in ['A0', 'vmax', 'V0']}
 print('test-retest between a player\'s first two dashes (n=%d):' % len(pairs), rel)
+# repeatability by position (each value centred within draft class, because the set-up drifts between Combines)
+rp = dash[dash.rk < 2].merge(combine[['combine_position', 'draft_year']], left_on='nfl_id', right_index=True)
+rp[['A0c', 'vmaxc']] = rp.groupby(['draft_year', 'rk'])[['A0', 'vmax']].transform(lambda v: v - v.mean())
+rel_pos = {}
+for p_, g in list(rp.groupby('combine_position')) + [('all', rp)]:
+    w_ = g.pivot(index='nfl_id', columns='rk', values=['A0c', 'vmaxc']).dropna()
+    rel_pos[p_] = {'pairs': len(w_), 'A0': round(w_['A0c'].corr().iloc[0, 1], 2), 'top speed': round(w_['vmaxc'].corr().iloc[0, 1], 2)}
+print('first-vs-second dash repeatability by position:'); print(pd.DataFrame(rel_pos).T.to_string())
 eng = dash.groupby('nfl_id').agg(A0=('A0', 'mean'), V0=('V0', 'mean'), vmax=('vmax', 'max'), dashes=('A0', 'size'))
 
 # %% [markdown]
@@ -108,7 +120,7 @@ for name, col in pair:
     ax.annotate(f"{name}\n40: {r.forty:.2f}s | 10-yd: {r.ten_yd_split:.2f}s\nA0 {r.A0:.1f} yd/s² | pick {int(r.draft_overall_pick)}\n{int(r.career_games_started)} NFL starts",
                 xy=(0.75 if col == BLUE else 1.9, model(0.75 if col == BLUE else 1.9, d.V0, d.tau)), xytext=(0.05 if col == BLUE else 2.4, 9.6 if col == BLUE else 4.2),
                 fontsize=8.5, color=INK, arrowprops=dict(arrowstyle='-', color=col, lw=1))
-ax.set_xlabel('seconds from first movement'); ax.set_ylabel('speed (yd/s)'); ax.set_ylim(0, 12); ax.set_xlim(0, 5)
+ax.set_xlabel('seconds from the start of the tracked clip'); ax.set_ylabel('speed (yd/s)'); ax.set_ylim(0, 12); ax.set_xlim(0, 5)
 ax.set_title('Same 40 time, two different engines')
 plt.tight_layout(); plt.savefig(OUT + 'fig1_two_engines.png'); plt.show()
 
@@ -218,6 +230,43 @@ r1 = rel['A0']
 print('reliability of mean A0 over k dashes (Spearman-Brown):', {k: round(k * r1 / (1 + (k - 1) * r1), 2) for k in [1, 2, 3, 4]})
 
 # %%
+# Finer models of the same question
+import statsmodels.api as sm
+# (a) games started is a count out of games active: fractional logit with robust errors (one row per player)
+G_ = X[X.career_games_active > 0]
+fl = smf.glm('start_rate' + CTRL, data=G_, family=sm.families.Binomial()).fit(cov_type='HC1')
+G2_ = G_.copy(); G2_['A0_z'] += 1
+print(f"fractional logit: odds of starting a game x{np.exp(fl.params['A0_z']):.2f} per SD (95% CI {np.exp(fl.conf_int().loc['A0_z'][0]):.2f} to {np.exp(fl.conf_int().loc['A0_z'][1]):.2f}, p={fl.pvalues['A0_z']:.4f}); "
+      f"predicted start share {100 * fl.predict(G_).mean():.1f}% -> {100 * fl.predict(G2_).mean():.1f}% (n={int(fl.nobs)})")
+nb = smf.glm('career_games_started' + CTRL, data=G_, family=sm.families.NegativeBinomial(alpha=1.0), offset=np.log(G_.career_games_active)).fit()
+print(f"negative binomial with games active as exposure: rate ratio x{np.exp(nb.params['A0_z']):.2f} per SD (p={nb.pvalues['A0_z']:.3f})")
+# (b) measurement error: one dash repeats at r1, so the mean of a player's dashes is a noisy A0. Regression calibration:
+k_ = X.dashes.clip(upper=2); Rk = (k_ * r1 / (1 + (k_ - 1) * r1)).mean()
+res_ = smf.ols('A0_z ~ vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)', data=X).fit().resid
+Rp = 1 - (1 - Rk) * X.A0_z.var() / res_.var(); b_ = main['start_rate_z'].params['A0_z']
+print(f"reliability of a player's mean A0 {Rk:.2f}; after the controls {Rp:.2f}; corrected effect {b_ / Rp:.2f} SD per SD of true A0 (observed {b_:.3f})")
+# (c) do positions differ? random-effects pooling of the five position slopes (DerSimonian-Laird)
+Rpos = R[R.subset.isin(POS_NAME.values())].copy(); Rpos['se'] = (Rpos.hi - Rpos.lo) / 3.92
+w_ = 1 / Rpos.se ** 2; bf = (w_ * Rpos.b).sum() / w_.sum(); Qh = (w_ * (Rpos.b - bf) ** 2).sum()
+tau2 = max(0, (Qh - 4) / (w_.sum() - (w_ ** 2).sum() / w_.sum()))
+Rpos['pooled'] = (Rpos.b / Rpos.se ** 2 + bf / max(tau2, 1e-9)) / (1 / Rpos.se ** 2 + 1 / max(tau2, 1e-9))
+from scipy.stats import chi2
+print(f"heterogeneity across positions: Q = {Qh:.2f} on 4 df (p = {chi2.sf(Qh, 4):.2f}), tau^2 = {tau2:.4f}")
+print(Rpos[['subset', 'b', 'se', 'pooled', 'n']].round(3).to_string(index=False))
+# (d) is A0 just 'force per pound' (broad jump / weight)?
+X['jump_per_lb'] = X.broad_jump / X.combine_weight
+X['jump_per_lb_z'] = X.groupby('combine_position').jump_per_lb.transform(lambda v: (v - v.mean()) / v.std())
+Yj = X.dropna(subset=['jump_per_lb_z'])
+for lab, extra in [('same players, no jump', ''), ('plus broad jump / weight', ' + jump_per_lb_z')]:
+    mj = smf.ols('start_rate_z' + CTRL + extra, data=Yj).fit(cov_type='HC3')
+    print(f"{lab:26s} n={int(mj.nobs)} A0 {mj.params['A0_z']:+.3f} (p={mj.pvalues['A0_z']:.3f})" + (f" | jump/lb {mj.params['jump_per_lb_z']:+.3f} (p={mj.pvalues['jump_per_lb_z']:.2f})" if extra else ''))
+# (e) the same numbers in sprint-science units (Samozino): F0 = A0 in m/s2 per kg, Pmax = F0 * V0 / 4
+YD = 0.9144
+X['F0_N_per_kg'] = X.A0 * YD; X['Pmax_W_per_kg'] = X.F0_N_per_kg * X.V0 * YD / 4; X['F0_N'] = X.F0_N_per_kg * X.combine_weight * 0.4536
+print(X.groupby('combine_position')[['F0_N_per_kg', 'F0_N', 'Pmax_W_per_kg']].median().round(1).to_string())
+print('1 SD of A0 within position, in N per kg of body mass:', (X.groupby('combine_position').A0.std() * YD).round(2).to_dict())
+
+# %%
 # In a GM's currency: how many draft slots is one SD of A0 worth?
 # start share falls with log(pick), so +1 SD of A0 equals multiplying the pick number by exp(b_A0 / b_logpick)
 FPICK = 'start_rate ~ A0_z + vmax_z + ten_yd_split_z + combine_weight_z + lpick + C(draft_year)'
@@ -250,7 +299,7 @@ plt.tight_layout(); plt.savefig(OUT + 'fig4_quartiles.png'); plt.show()
 
 # %% [markdown]
 # ## 4b. Where the signal lives: the launch the clock does not see
-# A0 is the slope of the curve at first movement, so it is shaped by the first few tenths of a second. We split each dash into the **launch** (time from first movement, 0.3 yd/s, to 2 yd/s) and the **drive** (A0 refitted only on frames above 2 yd/s with a free start time), and compare both with the official clock: the gap between the tracked 10-yard time (from first movement) and the official 10-yard split tells us how much of the start the official clock leaves out.
+# A0 is the slope of the curve at the start of the clip, so it is shaped by the first few tenths of a second. We split each dash into the **launch** (time from the start of the clip, when the player is already moving at about 0.6 yd/s, to 2 yd/s) and the **drive** (A0 refitted only on frames above 2 yd/s with a free start time), and compare both with the official clock: the gap between the tracked 10-yard time (from the start of the clip) and the official 10-yard split tells us how much of the start the official clock leaves out.
 
 # %%
 def m3(t, V0, tau, t0):
@@ -275,7 +324,7 @@ X = X.join(parts.groupby('nfl_id').agg(launch=('launch', 'mean'), A0_drive=('A0_
 for c in ['launch', 'A0_drive']:
     X[c + '_z'] = X.groupby('combine_position')[c].transform(lambda v: (v - v.mean()) / v.std())
 X['clock_gap'] = X.t10_tracked - X.ten_yd_split
-print(f"official clock starts {X.clock_gap.median():.2f} s after first movement (median); r(gap, launch) = {X[['clock_gap', 'launch']].corr().iloc[0, 1]:.2f}; r(official 10-yd split, launch) = {X[['ten_yd_split', 'launch']].corr().iloc[0, 1]:.2f}")
+print(f"official clock starts {X.clock_gap.median():.2f} s after the tracked clip starts (median); r(gap, launch) = {X[['clock_gap', 'launch']].corr().iloc[0, 1]:.2f}; r(official 10-yd split, launch) = {X[['ten_yd_split', 'launch']].corr().iloc[0, 1]:.2f}")
 # the 2 yd/s cut-off is our choice: show the launch effect for other cut-offs too
 lr = []; keep = set(zip(dash.event_id, dash.nfl_id))   # same dashes as the A0 fits
 for hi in [1.5, 2.0, 2.5, 3.0]:
@@ -304,12 +353,86 @@ for name, col in pair:
     a1.axvspan(0, t[i2], color=col, alpha=0.10, lw=0)
     a1.plot(t, v, color=col, lw=2.2); a1.text(t[i2] + 0.03, 0.35 if col == ORANGE else 1.1, f'{name.split()[1]} launch {t[i2]:.1f} s', color=col, fontsize=8.5)
 a1.axhline(2.0, color=INK2, lw=0.8, ls=':'); a1.set_xlim(0, 2); a1.set_ylim(0, 10)
-a1.set_xlabel('seconds from first movement'); a1.set_ylabel('speed (yd/s)'); a1.set_title('The launch: first movement to 2 yd/s', fontsize=10)
+a1.set_xlabel('seconds from the start of the tracked clip'); a1.set_ylabel('speed (yd/s)'); a1.set_title('The launch: clip start to 2 yd/s', fontsize=10)
 a2.scatter(X.launch, X.clock_gap, s=11, color=BLUE, alpha=0.5, edgecolor='white', linewidth=0.4)
 r = X[['launch', 'clock_gap']].corr().iloc[0, 1]
 a2.set_xlabel('launch time at the Combine (s, mean of dashes)'); a2.set_ylabel('tracked 10-yd time minus\nofficial 10-yd split (s)')
 a2.set_title(f'The official clock misses the launch (r = {r:.2f})', fontsize=10)
 plt.tight_layout(); plt.savefig(OUT + 'fig_launch.png'); plt.show()
+
+# %% [markdown]
+# ## 4c. Is it one lucky definition? A specification curve
+# "Early acceleration" can be measured many reasonable ways, and every choice is a fork where a researcher could fool himself. So we run all of them at once (Simonsohn, Simmons and Nelson's specification curve): **6 measures** (A0 from the clip start; A0 from a fit with a free start time, which does not care where the clip begins; peak sensor acceleration in the first second; speed gained in the first second; speed 0.5 s into the clip; minus the launch time) **x 3 ways to combine dashes** (mean, best, first) **x 2 standardisations** (within position; within position and class) **x 2 outcomes** (share of games started; snaps per game) = 72 models, all with the same controls. Joint test: shuffle all six measures together across players within position and class 500 times and see how often the shuffled curve looks as good as the real one.
+
+# %%
+ms = []
+for (eid, pid), d in f.groupby(['event_id', 'nfl_id']):
+    s_ = d.s.values; a_ = d.a.values; pk = int(np.argmax(s_)); t_ = np.arange(len(s_)) / 10
+    try:
+        (V0f, tauf, t0f), _ = curve_fit(m3, t_[:pk + 5], s_[:pk + 5], p0=[10, 1, -0.1], bounds=([5, 0.2, -1.5], [16, 5, 0.5]), maxfev=5000)
+    except Exception:
+        continue
+    ms.append((eid, pid, V0f / tauf, a_[:11].max(), s_[min(10, len(s_) - 1)] - s_[0], s_[5]))
+ms = pd.DataFrame(ms, columns=['event_id', 'nfl_id', 'A0_free_start', 'peak_accel_1s', 'speed_gain_1s', 'speed_at_0.5s'])
+ms = ms.merge(dash[['event_id', 'nfl_id', 'A0', 'rk']], on=['event_id', 'nfl_id']).merge(parts[['event_id', 'nfl_id', 'launch']], on=['event_id', 'nfl_id'], how='left')
+ms['minus_launch'] = -ms.launch
+METS = ['A0', 'A0_free_start', 'peak_accel_1s', 'speed_gain_1s', 'speed_at_0.5s', 'minus_launch']
+print('per-dash correlations of the six measures:'); print(ms[METS].corr().round(2))
+AGG = {'mean': ms.groupby('nfl_id')[METS].mean(), 'best': ms.groupby('nfl_id')[METS].max(), 'first': ms[ms.rk == 0].set_index('nfl_id')[METS]}
+import itertools
+SPECS = list(itertools.product(METS, AGG, ['position', 'position x class'], ['start_rate_z', 'snap_share_z']))
+pos_, cls_ = X.combine_position.values, X.draft_year.values
+Cm = np.column_stack([np.ones(len(X)), X.vmax_z, X.ten_yd_split_z, X.combine_weight_z, X.lpick, cls_ == 2024, cls_ == 2025]).astype(float)
+GID = {'position': pd.factorize(pos_)[0], 'position x class': pd.factorize(pd.Series(pos_) + pd.Series(cls_).astype(str))[0]}
+def zgrp(v, st):
+    g = GID[st]; n = np.bincount(g); m = np.bincount(g, v) / n; d = v - m[g]
+    return d / np.sqrt(np.bincount(g, d ** 2) / (n - 1))[g]
+def curve(order=None):
+    out = []
+    for m_, a_, st_, y_ in SPECS:
+        v = AGG[a_][m_].reindex(X.index).values
+        if order is not None: v = v[order]
+        A = np.column_stack([zgrp(v, st_), Cm]); y = X[y_].values
+        bb = np.linalg.lstsq(A, y, rcond=None)[0]; r_ = y - A @ bb
+        se = np.sqrt(r_ @ r_ / (len(y) - A.shape[1]) * np.linalg.inv(A.T @ A)[0, 0]); out.append((bb[0], se))
+    return np.array(out)
+obs = curve()
+SC = pd.DataFrame(SPECS, columns=['measure', 'dashes', 'standardised within', 'outcome']); SC['b'], SC['se'] = obs[:, 0], obs[:, 1]
+SC['sig'] = SC.b / SC.se > 1.96
+rng = np.random.default_rng(2027); cells = pd.Series(np.arange(len(X))).groupby([pos_, cls_]); nullc = []
+for i in range(500):
+    order = np.empty(len(X), int)
+    for _, ix in cells: order[ix.values] = rng.permutation(ix.values)
+    r_ = curve(order); nullc.append((np.median(r_[:, 0]), np.mean(r_[:, 0] / r_[:, 1] > 1.96)))
+nullc = np.array(nullc)
+p_med = (1 + (nullc[:, 0] >= SC.b.median()).sum()) / (1 + len(nullc)); p_sig = (1 + (nullc[:, 1] >= SC.sig.mean()).sum()) / (1 + len(nullc))
+print(f"{len(SC)} specifications: {100 * (SC.b > 0).mean():.0f}% positive, {100 * SC.sig.mean():.0f}% with p < 0.05; median effect {SC.b.median():.3f} SD (range {SC.b.min():.3f} to {SC.b.max():.3f})")
+print(f"joint permutation test: p = {p_med:.3f} for the median effect, p = {p_sig:.3f} for the share significant (null median share {100 * np.median(nullc[:, 1]):.0f}%)")
+print(SC.groupby('measure').b.median().round(3).to_dict())
+
+# %%
+# Figure: the specification curve
+SCs = SC.sort_values('b').reset_index(drop=True)
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8.2, 5.6), sharex=True, gridspec_kw={'height_ratios': [1.25, 1]})
+xs = np.arange(len(SCs)); col_ = np.where(SCs.sig, BLUE, '#9fb4cc')
+ax1.vlines(xs, SCs.b - 1.96 * SCs.se, SCs.b + 1.96 * SCs.se, color=col_, lw=1.2, alpha=0.6)
+ax1.scatter(xs, SCs.b, s=14, color=col_, zorder=3, edgecolor='white', linewidth=0.4)
+ax1.axhline(0, color=INK, lw=1); ax1.set_ylabel('effect on playing time\n(SD per SD)')
+ax1.set_title(f"72 reasonable ways to measure early acceleration: all positive, {100 * SC.sig.mean():.0f}% significant (joint p = {p_med:.3f})", fontsize=10)
+ax1.text(0.01, 0.95, 'blue: p < 0.05   bars: 95% CI', transform=ax1.transAxes, fontsize=8, color=INK2, va='top')
+LAB = {'A0': 'A0, clip start', 'A0_free_start': 'A0, free start', 'peak_accel_1s': 'peak accel., 1st s', 'speed_gain_1s': 'speed gain, 1st s',
+       'speed_at_0.5s': 'speed at 0.5 s', 'minus_launch': 'quick launch', 'mean': 'mean of dashes', 'best': 'best dash', 'first': 'first dash',
+       'position': 'z within position', 'position x class': 'z within position x class', 'start_rate_z': 'games started', 'snap_share_z': 'snaps per game'}
+rowsets = [('measure', METS), ('dashes', ['mean', 'best', 'first']), ('standardised within', ['position', 'position x class']), ('outcome', ['start_rate_z', 'snap_share_z'])]
+yl, yt, yy = [], [], 0
+for colname, vals in rowsets:
+    for v in vals:
+        on_ = SCs[colname] == v; ax2.scatter(xs[on_], np.full(on_.sum(), yy), s=7, color=np.array(col_)[on_.values], marker='s')
+        yt.append(yy); yl.append(LAB[v]); yy -= 1
+    yy -= 0.6
+ax2.set_yticks(yt); ax2.set_yticklabels(yl, fontsize=7.5); ax2.grid(False); ax2.set_xlabel('specifications, sorted by effect')
+ax2.spines['left'].set_visible(False); ax2.tick_params(axis='y', length=0)
+plt.tight_layout(); plt.savefig(OUT + 'fig_spec_curve.png'); plt.show()
 
 # %% [markdown]
 # ## 5. Does Combine A0 show up on the field?
@@ -376,37 +499,14 @@ X[['display_name', 'combine_position', 'draft_year', 'draft_overall_pick', 'fort
    'start_rate', 'snap_share']].round(4).to_csv(OUT + 'acceleration_capacity_by_player.csv')
 print('saved acceleration_capacity_by_player.csv')
 
-# %%
-# Figure 6: the engine map for wide receivers
-W = X[X.combine_position == 'WR'].copy()
-st = W[W.start_rate >= 0.5]
-print(f'{len(st)} WR regular starters: {(st.A0 > W.A0.median()).sum()} above the WR median in A0, {(st.vmax > W.vmax.median()).sum()} above the median in top speed')
-fig, ax = plt.subplots(figsize=(7.2, 5.0))
-ax.axhline(0, color=GRID, lw=1.2, zorder=0); ax.axvline(0, color=GRID, lw=1.2, zorder=0)
-sc = ax.scatter(W.vmax_z, W.A0_z, s=12 + 140 * W.start_rate, c=np.where(W.start_rate >= 0.5, BLUE, '#b9c3cf'),
-                edgecolor='white', linewidth=0.8, zorder=2)
-OFF = {'Brian Thomas': (-8, 6, 'right'), 'Cedric Tillman': (6, 2, 'left'), 'Elijah Higgins': (6, 2, 'left'), 'Rashee Rice': (-7, 4, 'right'),
-       'Jalen McMillan': (7, 4, 'left'), 'Ladd McConkey': (7, -9, 'left'), 'Tre Tucker': (7, 2, 'left'), 'Keon Coleman': (7, -3, 'left'),
-       'Xavier Legette': (7, -3, 'left'), 'Luke McCaffrey': (7, -3, 'left'), 'Isaiah Bond': (-6, 6, 'right'), 'Jordan Addison': (-4, 9, 'right')}
-for pid, r in W[W.display_name.isin(OFF)].iterrows():
-    dx, dy, ha = OFF[r.display_name]
-    ax.annotate(r.display_name, (r.vmax_z, r.A0_z), xytext=(dx, dy), textcoords='offset points', fontsize=7.5, color=INK, ha=ha)
-for (x, y, t) in [(1.9, 2.9, 'fast and explosive'), (-2.6, 2.9, 'explosive, lower ceiling'), (1.9, -2.6, 'top speed, slow build'), (-2.6, -2.6, 'neither')]:
-    ax.text(x, y, t, fontsize=8, color=INK2, ha='left' if x < 0 else 'right', style='italic')
-ax.set_xlabel('top speed in the 40 (z, among WRs)'); ax.set_ylabel('acceleration capacity A0 (z, among WRs)')
-ax.set_title('The receiver engine map', pad=18)
-ax.text(0, 1.015, 'dot size = share of games started; blue = regular starter (50%+ of games)', transform=ax.transAxes, fontsize=8, color=INK2)
-plt.tight_layout(); plt.savefig(OUT + 'fig6_engine_map.png'); plt.show()
-
-
 # %% [markdown]
 # ## 7. Can a team get A0 without full tracking?
-# A0 needs the start of the curve. We time each tracked dash from the player's first movement to the 10-yard and 40-yard marks, solve the sprint model exactly from those two times, and compare with the full-curve A0. We also compare the official 10-yard split with the tracked 10-yard time.
+# A0 needs the start of the curve. We time each tracked dash from the start of the clip to the 10-yard and 40-yard marks, solve the sprint model exactly from those two times, and compare with the full-curve A0. We also compare the official 10-yard split with the tracked 10-yard time.
 
 # %%
 from scipy.optimize import brentq
 def two_point(t10, t40):
-    """V0 and tau that make the sprint model pass 10 yd at t10 and 40 yd at t40 (clock started at first movement)."""
+    """V0 and tau that make the sprint model pass 10 yd at t10 and 40 yd at t40 (clock started at the start of the clip)."""
     pos = lambda t, V0, tau: V0 * (t - tau * (1 - np.exp(-t / tau)))
     V0_of = lambda tau: 40 / (t40 - tau * (1 - np.exp(-t40 / tau)))
     try:
@@ -452,7 +552,7 @@ for k, (name, col, cum, s, a0) in enumerate(race):
     dots.append(axf.plot([], [], 'o', ms=11, color=col, markeredgecolor='white', markeredgewidth=1.5)[0])
     labels.append(axf.text(-0.8, yk + 0.42, f'{name}  (A0 {a0:.1f} yd/s²)', fontsize=8.5, color=INK, va='bottom'))
     lines.append(axv.plot([], [], color=col, lw=2.2, label=name)[0])
-axv.set_xlim(0, (n - 1) / 10); axv.set_ylim(0, 12); axv.set_xlabel('seconds from first movement'); axv.set_ylabel('speed (yd/s)')
+axv.set_xlim(0, (n - 1) / 10); axv.set_ylim(0, 12); axv.set_xlabel('seconds from the start of the tracked clip'); axv.set_ylabel('speed (yd/s)')
 clock = axf.text(41, 2.35, '', ha='right', va='top', fontsize=9, color=INK2)
 axf.set_title('Same official 40, two engines: real Combine tracking at half speed', fontsize=10.5)
 def draw(i):
@@ -466,4 +566,4 @@ def draw(i):
 plt.tight_layout()
 FuncAnimation(fig, draw, frames=n + 8, blit=False).save(OUT + 'fig_race.gif', writer=PillowWriter(fps=5), dpi=90)
 draw(int(np.searchsorted(race[0][2], 10))); plt.savefig(OUT + 'fig_race_still.png'); plt.show()
-print({r[0]: round(float(np.interp(40, r[2], np.arange(len(r[2])) / 10)), 2) for r in race}, 'tracked time to 40 yd from first movement')
+print({r[0]: round(float(np.interp(40, r[2], np.arange(len(r[2])) / 10)), 2) for r in race}, 'tracked time to 40 yd from the start of the clip')
